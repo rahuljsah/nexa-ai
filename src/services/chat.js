@@ -34,20 +34,22 @@ export function createConversation({ model = '', title = 'New Chat' } = {}) {
   };
 }
 
-export function createMessage({ role, content = '', model } = {}) {
+export function createMessage({ role, content = '', model, images, audioVoice } = {}) {
   return {
     id: generateId(),
     role,
     content,
     model,
+    images: Array.isArray(images) && images.length > 0 ? images : undefined,
+    audioVoice: audioVoice || undefined,
     createdAt: Date.now(),
     stopped: false,
   };
 }
 
 /**
- * Formats conversation history into the OpenRouter chat completions `messages` format.
- * Excludes empty errored assistant placeholders so context stays clean.
+ * Formats conversation history into the OpenAI-compatible chat completions `messages` format.
+ * Supports multimodal vision messages with `images` (base64 data URLs or HTTPS URLs).
  */
 export function buildApiMessages(messages, systemPrompt = '') {
   const apiMessages = [];
@@ -67,12 +69,35 @@ export function buildApiMessages(messages, systemPrompt = '') {
     if (msg.role === 'assistant' && (!msg.content || !msg.content.trim()) && msg.error) {
       continue;
     }
-    if (typeof msg.content !== 'string' || !msg.content.trim()) {
+
+    const hasImages = msg.role === 'user' && Array.isArray(msg.images) && msg.images.length > 0;
+    const text = typeof msg.content === 'string' ? msg.content : '';
+
+    if (hasImages) {
+      const parts = [];
+      if (text.trim()) {
+        parts.push({ type: 'text', text });
+      }
+      for (const img of msg.images) {
+        if (img?.url && (img.url.startsWith('data:image/') || img.url.startsWith('https://'))) {
+          parts.push({
+            type: 'image_url',
+            image_url: { url: img.url },
+          });
+        }
+      }
+      if (parts.length > 0) {
+        apiMessages.push({ role: 'user', content: parts });
+      }
+      continue;
+    }
+
+    if (!text.trim()) {
       continue;
     }
     apiMessages.push({
       role: msg.role,
-      content: msg.content,
+      content: text,
     });
   }
 
@@ -80,7 +105,7 @@ export function buildApiMessages(messages, systemPrompt = '') {
 }
 
 /**
- * Exports conversations without any API credentials.
+ * Exports conversations without any API credentials or ephemeral blob audio URLs.
  */
 export function serializeConversationsForExport(conversations) {
   const safe = (conversations || []).map((c) => ({
@@ -93,6 +118,8 @@ export function serializeConversationsForExport(conversations) {
       id: m.id,
       role: m.role,
       content: m.content,
+      reasoning: m.reasoning || undefined,
+      toolCalls: m.toolCalls || undefined,
       model: m.model,
       createdAt: m.createdAt,
     })),

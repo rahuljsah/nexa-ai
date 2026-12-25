@@ -9,8 +9,8 @@ import {
  * Handles unavailable storage (private browsing, blocked site data, quota exceeded)
  * and corrupted JSON without throwing.
  *
- * Security note: API keys are stored under `openrouter_api_key` strictly separated
- * from conversation objects and caches.
+ * Security note: API keys (`openrouter_api_key`, `groq_api_key`) are stored strictly
+ * separated from conversation objects and caches.
  */
 
 function getStorage(customStorage) {
@@ -58,28 +58,26 @@ function writeJson(key, value, customStorage) {
   }
 }
 
-// --- API Key Management (isolated under `openrouter_api_key`) ---
-
-export function getApiKey(customStorage) {
+function readRawKey(storageKey, customStorage) {
   const storage = getStorage(customStorage);
   if (!storage) return '';
   try {
-    const value = storage.getItem(STORAGE_KEYS.API_KEY);
+    const value = storage.getItem(storageKey);
     return typeof value === 'string' ? value.trim() : '';
   } catch {
     return '';
   }
 }
 
-export function saveApiKey(key, customStorage) {
+function writeRawKey(storageKey, key, customStorage) {
   const storage = getStorage(customStorage);
   if (!storage) return false;
   const trimmed = typeof key === 'string' ? key.trim() : '';
   try {
     if (!trimmed) {
-      storage.removeItem(STORAGE_KEYS.API_KEY);
+      storage.removeItem(storageKey);
     } else {
-      storage.setItem(STORAGE_KEYS.API_KEY, trimmed);
+      storage.setItem(storageKey, trimmed);
     }
     return true;
   } catch {
@@ -87,30 +85,59 @@ export function saveApiKey(key, customStorage) {
   }
 }
 
-export function removeApiKey(customStorage) {
+function deleteRawKey(storageKey, customStorage) {
   const storage = getStorage(customStorage);
   if (!storage) return false;
   try {
-    storage.removeItem(STORAGE_KEYS.API_KEY);
+    storage.removeItem(storageKey);
     return true;
   } catch {
     return false;
   }
 }
 
-// --- Conversations (never store API keys inside conversation records) ---
+// --- OpenRouter API Key (`openrouter_api_key`) ---
+
+export const getApiKey = (customStorage) => readRawKey(STORAGE_KEYS.API_KEY, customStorage);
+export const saveApiKey = (key, customStorage) => writeRawKey(STORAGE_KEYS.API_KEY, key, customStorage);
+export const removeApiKey = (customStorage) => deleteRawKey(STORAGE_KEYS.API_KEY, customStorage);
+
+// --- Groq API Key (`groq_api_key`) ---
+
+export const getGroqApiKey = (customStorage) => readRawKey(STORAGE_KEYS.GROQ_API_KEY, customStorage);
+export const saveGroqApiKey = (key, customStorage) => writeRawKey(STORAGE_KEYS.GROQ_API_KEY, key, customStorage);
+export const removeGroqApiKey = (customStorage) => deleteRawKey(STORAGE_KEYS.GROQ_API_KEY, customStorage);
+
+// --- Conversations (never store API keys or ephemeral blob URLs inside records) ---
+
+function sanitizeToolCalls(list) {
+  if (!Array.isArray(list)) return undefined;
+  const clean = list
+    .filter((tc) => tc && typeof tc.name === 'string')
+    .map((tc) => ({
+      id: typeof tc.id === 'string' ? tc.id : '',
+      name: tc.name,
+      arguments: typeof tc.arguments === 'string' ? tc.arguments : '',
+      result: typeof tc.result === 'string' ? tc.result : '',
+    }));
+  return clean.length > 0 ? clean : undefined;
+}
 
 function sanitizeMessage(msg) {
   if (!msg || typeof msg !== 'object') return null;
-  const role = msg.role === 'user' || msg.role === 'assistant' || msg.role === 'system'
-    ? msg.role
-    : null;
+  const role =
+    msg.role === 'user' || msg.role === 'assistant' || msg.role === 'system'
+      ? msg.role
+      : null;
   if (!role) return null;
 
   return {
     id: typeof msg.id === 'string' ? msg.id : crypto.randomUUID(),
     role,
     content: typeof msg.content === 'string' ? msg.content : '',
+    reasoning: typeof msg.reasoning === 'string' && msg.reasoning ? msg.reasoning : undefined,
+    toolCalls: sanitizeToolCalls(msg.toolCalls),
+    audioVoice: typeof msg.audioVoice === 'string' && msg.audioVoice ? msg.audioVoice : undefined,
     model: typeof msg.model === 'string' ? msg.model : undefined,
     createdAt: Number.isFinite(msg.createdAt) ? msg.createdAt : Date.now(),
     stopped: Boolean(msg.stopped),
@@ -157,71 +184,44 @@ export function saveConversations(conversations, customStorage) {
 }
 
 export function clearConversations(customStorage) {
-  const storage = getStorage(customStorage);
-  if (!storage) return false;
-  try {
-    storage.removeItem(STORAGE_KEYS.CONVERSATIONS);
-    return true;
-  } catch {
-    return false;
-  }
+  return deleteRawKey(STORAGE_KEYS.CONVERSATIONS, customStorage);
 }
 
 // --- Selected Model ---
 
-export function getSelectedModel(customStorage) {
-  const storage = getStorage(customStorage);
-  if (!storage) return '';
-  try {
-    const val = storage.getItem(STORAGE_KEYS.SELECTED_MODEL);
-    return typeof val === 'string' ? val.trim() : '';
-  } catch {
-    return '';
-  }
-}
-
-export function saveSelectedModel(modelId, customStorage) {
-  const storage = getStorage(customStorage);
-  if (!storage) return false;
-  const trimmed = typeof modelId === 'string' ? modelId.trim() : '';
-  try {
-    if (!trimmed) {
-      storage.removeItem(STORAGE_KEYS.SELECTED_MODEL);
-    } else {
-      storage.setItem(STORAGE_KEYS.SELECTED_MODEL, trimmed);
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const getSelectedModel = (customStorage) =>
+  readRawKey(STORAGE_KEYS.SELECTED_MODEL, customStorage);
+export const saveSelectedModel = (modelId, customStorage) =>
+  writeRawKey(STORAGE_KEYS.SELECTED_MODEL, modelId, customStorage);
 
 // --- Models Cache ---
 
-export function getModelsCache(customStorage, now = Date.now()) {
-  const data = readJson(STORAGE_KEYS.MODELS_CACHE, null, customStorage);
+function readCache(storageKey, customStorage, now = Date.now()) {
+  const data = readJson(storageKey, null, customStorage);
   if (!data || !Array.isArray(data.models) || !Number.isFinite(data.fetchedAt)) {
     return null;
   }
-  const isFresh = now - data.fetchedAt < MODELS_CACHE_TTL_MS;
   return {
     models: data.models,
     fetchedAt: data.fetchedAt,
-    isFresh,
+    isFresh: now - data.fetchedAt < MODELS_CACHE_TTL_MS,
   };
 }
 
-export function saveModelsCache(models, customStorage, now = Date.now()) {
+function writeCache(storageKey, models, customStorage, now = Date.now()) {
   if (!Array.isArray(models)) return false;
-  return writeJson(
-    STORAGE_KEYS.MODELS_CACHE,
-    {
-      models,
-      fetchedAt: now,
-    },
-    customStorage
-  );
+  return writeJson(storageKey, { models, fetchedAt: now }, customStorage);
 }
+
+export const getModelsCache = (customStorage, now) =>
+  readCache(STORAGE_KEYS.MODELS_CACHE, customStorage, now);
+export const saveModelsCache = (models, customStorage, now) =>
+  writeCache(STORAGE_KEYS.MODELS_CACHE, models, customStorage, now);
+
+export const getGroqModelsCache = (customStorage, now) =>
+  readCache(STORAGE_KEYS.GROQ_MODELS_CACHE, customStorage, now);
+export const saveGroqModelsCache = (models, customStorage, now) =>
+  writeCache(STORAGE_KEYS.GROQ_MODELS_CACHE, models, customStorage, now);
 
 // --- User Preferences ---
 
@@ -235,41 +235,31 @@ export function getPreferences(customStorage) {
       typeof data.sendWithEnter === 'boolean'
         ? data.sendWithEnter
         : DEFAULT_PREFERENCES.sendWithEnter,
+    enableTools:
+      typeof data.enableTools === 'boolean'
+        ? data.enableTools
+        : DEFAULT_PREFERENCES.enableTools,
+    ttsVoice:
+      typeof data.ttsVoice === 'string' && data.ttsVoice.trim()
+        ? data.ttsVoice.trim()
+        : DEFAULT_PREFERENCES.ttsVoice,
   };
 }
 
 export function savePreferences(prefs, customStorage) {
-  const merged = {
-    ...DEFAULT_PREFERENCES,
-    ...(prefs || {}),
-  };
-  return writeJson(STORAGE_KEYS.PREFERENCES, merged, customStorage);
+  return writeJson(STORAGE_KEYS.PREFERENCES, { ...DEFAULT_PREFERENCES, ...(prefs || {}) }, customStorage);
 }
 
 // --- Color Scheme ---
 
 export function getColorSchemePreference(customStorage) {
-  const storage = getStorage(customStorage);
-  if (!storage) return 'system';
-  try {
-    const val = storage.getItem(STORAGE_KEYS.COLOR_SCHEME);
-    return val === 'light' || val === 'dark' ? val : 'system';
-  } catch {
-    return 'system';
-  }
+  const val = readRawKey(STORAGE_KEYS.COLOR_SCHEME, customStorage);
+  return val === 'light' || val === 'dark' ? val : 'system';
 }
 
 export function saveColorSchemePreference(scheme, customStorage) {
-  const storage = getStorage(customStorage);
-  if (!storage) return false;
-  try {
-    if (scheme === 'light' || scheme === 'dark') {
-      storage.setItem(STORAGE_KEYS.COLOR_SCHEME, scheme);
-    } else {
-      storage.removeItem(STORAGE_KEYS.COLOR_SCHEME);
-    }
-    return true;
-  } catch {
-    return false;
+  if (scheme === 'light' || scheme === 'dark') {
+    return writeRawKey(STORAGE_KEYS.COLOR_SCHEME, scheme, customStorage);
   }
+  return deleteRawKey(STORAGE_KEYS.COLOR_SCHEME, customStorage);
 }

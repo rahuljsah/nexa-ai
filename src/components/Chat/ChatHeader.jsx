@@ -8,7 +8,7 @@ export function ChatHeader({
   onOpenMobileDrawer,
   onNewChat,
 }) {
-  const { hasApiKey, openSettings } = useApp();
+  const { hasAnyApiKey, openSettings } = useApp();
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-bg px-3 sm:px-4">
@@ -53,18 +53,18 @@ export function ChatHeader({
       <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
-          onClick={() => openSettings(hasApiKey ? 'general' : 'api')}
+          onClick={() => openSettings(hasAnyApiKey ? 'general' : 'api')}
           aria-label="Open settings"
           className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
         >
           <span
             className={`h-2 w-2 rounded-full ${
-              hasApiKey ? 'bg-emerald-500' : 'bg-amber-500'
+              hasAnyApiKey ? 'bg-emerald-500' : 'bg-amber-500'
             }`}
             aria-hidden="true"
           />
           <Settings className="h-4 w-4" />
-          <span className="hidden sm:inline">{hasApiKey ? 'API Ready' : 'Connect Key'}</span>
+          <span className="hidden sm:inline">{hasAnyApiKey ? 'API Ready' : 'Connect Key'}</span>
         </button>
       </div>
     </header>

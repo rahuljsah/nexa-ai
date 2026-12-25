@@ -12,6 +12,7 @@ import {
   createMessage,
   generateConversationTitle,
 } from '../services/chat.js';
+import { fetchGroqModels, testGroqConnection } from '../services/groq.js';
 import {
   fetchOpenRouterModels,
   testOpenRouterConnection,
@@ -21,14 +22,19 @@ import {
   getApiKey,
   getColorSchemePreference,
   getConversations,
+  getGroqApiKey,
+  getGroqModelsCache,
   getModelsCache,
   getPreferences,
   getSelectedModel,
   isStorageAvailable,
   removeApiKey as storageRemoveApiKey,
+  removeGroqApiKey as storageRemoveGroqApiKey,
   saveApiKey as storageSaveApiKey,
   saveColorSchemePreference,
   saveConversations,
+  saveGroqApiKey as storageSaveGroqApiKey,
+  saveGroqModelsCache,
   saveModelsCache,
   savePreferences as storageSavePreferences,
   saveSelectedModel as storageSaveSelectedModel,
@@ -57,16 +63,23 @@ function applyColorSchemeToDocument(preference) {
 }
 
 export function AppProvider({ children }) {
-  // Storage health check
   const [storageAvailable] = useState(() => isStorageAvailable());
 
-  // API key state (never logged or placed inside conversations)
+  // OpenRouter API key state
   const [apiKey, setApiKeyState] = useState(() => getApiKey());
   const [connectionStatus, setConnectionStatus] = useState(() =>
     getApiKey() ? 'saved' : 'unconfigured'
-  ); // 'unconfigured' | 'saved' | 'testing' | 'connected' | 'error'
+  );
   const [connectionInfo, setConnectionInfo] = useState(null);
   const [connectionError, setConnectionError] = useState('');
+
+  // Groq API key state
+  const [groqApiKey, setGroqApiKeyState] = useState(() => getGroqApiKey());
+  const [groqConnectionStatus, setGroqConnectionStatus] = useState(() =>
+    getGroqApiKey() ? 'saved' : 'unconfigured'
+  );
+  const [groqConnectionInfo, setGroqConnectionInfo] = useState(null);
+  const [groqConnectionError, setGroqConnectionError] = useState('');
 
   // Preferences & Theme
   const [preferences, setPreferencesState] = useState(() => getPreferences());
@@ -77,19 +90,36 @@ export function AppProvider({ children }) {
       : false
   );
 
-  // Models catalogue state
-  const initialCache = useMemo(() => getModelsCache(), []);
-  const [models, setModels] = useState(() => initialCache?.models ?? []);
+  // OpenRouter models catalogue
+  const initialOrCache = useMemo(() => getModelsCache(), []);
+  const [openRouterModels, setOpenRouterModels] = useState(() =>
+    (initialOrCache?.models ?? []).map((m) => ({
+      ...m,
+      gateway: m.gateway || 'openrouter',
+      key: m.key || m.id,
+      capabilities: Array.isArray(m.capabilities) ? m.capabilities : ['chat'],
+    }))
+  );
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState('');
-  const [modelsLastFetched, setModelsLastFetched] = useState(() => initialCache?.fetchedAt ?? null);
+  const [modelsLastFetched, setModelsLastFetched] = useState(() => initialOrCache?.fetchedAt ?? null);
+
+  // Groq models catalogue
+  const initialGroqCache = useMemo(() => getGroqModelsCache(), []);
+  const [groqModels, setGroqModels] = useState(() =>
+    getGroqApiKey() ? initialGroqCache?.models ?? [] : []
+  );
+  const [groqModelsLoading, setGroqModelsLoading] = useState(false);
+  const [groqModelsError, setGroqModelsError] = useState('');
+
   const [selectedModelId, setSelectedModelIdState] = useState(() => getSelectedModel());
 
-  // Conversations state
+  // Conversations & ephemeral audio blobs (never written to localStorage)
   const [conversations, setConversations] = useState(() => getConversations());
   const [activeConversationId, setActiveConversationId] = useState(null);
+  const [audioUrls, setAudioUrls] = useState({}); // { [messageId]: blobUrl }
 
-  // Streaming status tracker (shared across UI)
+  // Streaming tracker
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingConversationId, setStreamingConversationId] = useState(null);
 
@@ -100,16 +130,43 @@ export function AppProvider({ children }) {
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
 
-  const modelsAbortRef = useRef(null);
-
-  // Keep refs to avoid stale closures during async streaming updates
+  const orAbortRef = useRef(null);
+  const groqAbortRef = useRef(null);
   const conversationsRef = useRef(conversations);
   conversationsRef.current = conversations;
+
+  // Cleanup generated object URLs on unmount
+  const audioUrlsRef = useRef(audioUrls);
+  audioUrlsRef.current = audioUrls;
+  useEffect(() => {
+    return () => {
+      for (const url of Object.values(audioUrlsRef.current)) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+  }, []);
+
+  const setMessageAudioUrl = useCallback((messageId, url) => {
+    setAudioUrls((prev) => {
+      if (prev[messageId] && prev[messageId] !== url) {
+        try {
+          URL.revokeObjectURL(prev[messageId]);
+        } catch {
+          /* ignore */
+        }
+      }
+      return { ...prev, [messageId]: url };
+    });
+  }, []);
 
   const showToast = useCallback((message, variant = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ id: Date.now(), message, variant });
-    toastTimerRef.current = setTimeout(() => setToast(null), 3600);
+    toastTimerRef.current = setTimeout(() => setToast(null), 3800);
   }, []);
 
   const dismissToast = useCallback(() => {
@@ -117,7 +174,7 @@ export function AppProvider({ children }) {
     setToast(null);
   }, []);
 
-  // Theme application & system preference listener
+  // Theme application
   useEffect(() => {
     applyColorSchemeToDocument(themePreference);
   }, [themePreference, systemPrefersDark]);
@@ -130,7 +187,7 @@ export function AppProvider({ children }) {
     return () => mq.removeEventListener('change', handleChange);
   }, []);
 
-  // Sync theme & API key across browser tabs
+  // Sync theme & API keys across tabs
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const handleStorage = (event) => {
@@ -142,6 +199,13 @@ export function AppProvider({ children }) {
         setConnectionStatus(latest ? 'saved' : 'unconfigured');
         setConnectionInfo(null);
         setConnectionError('');
+      } else if (event.key === STORAGE_KEYS.GROQ_API_KEY) {
+        const latest = getGroqApiKey();
+        setGroqApiKeyState(latest);
+        setGroqConnectionStatus(latest ? 'saved' : 'unconfigured');
+        setGroqConnectionInfo(null);
+        setGroqConnectionError('');
+        if (!latest) setGroqModels([]);
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -159,55 +223,68 @@ export function AppProvider({ children }) {
     return systemPrefersDark ? 'dark' : 'light';
   }, [themePreference, systemPrefersDark]);
 
-  // Two-state comfort toggle following Modern Web Guidance:
-  // If toggling to the current system preference, clear the stored override.
   const toggleTheme = useCallback(() => {
     const target = effectiveTheme === 'dark' ? 'light' : 'dark';
     const systemScheme = systemPrefersDark ? 'dark' : 'light';
-    if (target === systemScheme) {
-      setThemePreference('system');
-    } else {
-      setThemePreference(target);
-    }
+    setThemePreference(target === systemScheme ? 'system' : target);
   }, [effectiveTheme, systemPrefersDark, setThemePreference]);
 
-  // Persist conversations whenever they change (debounce omitted for simplicity; writes are small)
+  // Persist conversations
   useEffect(() => {
     saveConversations(conversations);
   }, [conversations]);
 
-  // Fetch models dynamically from OpenRouter
-  const refreshModels = useCallback(async ({ force = false } = {}) => {
+  // Combined live models list across OpenRouter & Groq
+  const models = useMemo(
+    () => [...openRouterModels, ...groqModels],
+    [openRouterModels, groqModels]
+  );
+
+  const modelsById = useMemo(() => {
+    const map = new Map();
+    for (const m of models) {
+      map.set(m.key || m.id, m);
+      if (m.gateway === 'openrouter') map.set(m.id, m);
+    }
+    return map;
+  }, [models]);
+
+  // Fetch OpenRouter models
+  const refreshOpenRouterModels = useCallback(async ({ force = false } = {}) => {
     if (!force) {
       const cached = getModelsCache();
       if (cached?.isFresh && cached.models.length > 0) {
-        setModels(cached.models);
+        const normalized = cached.models.map((m) => ({
+          ...m,
+          gateway: m.gateway || 'openrouter',
+          key: m.key || m.id,
+          capabilities: Array.isArray(m.capabilities) ? m.capabilities : ['chat'],
+        }));
+        setOpenRouterModels(normalized);
         setModelsLastFetched(cached.fetchedAt);
         setModelsError('');
-        return cached.models;
+        return normalized;
       }
     }
 
-    modelsAbortRef.current?.abort();
+    orAbortRef.current?.abort();
     const controller = new AbortController();
-    modelsAbortRef.current = controller;
-
+    orAbortRef.current = controller;
     setModelsLoading(true);
     setModelsError('');
 
     try {
       const fetched = await fetchOpenRouterModels({ signal: controller.signal });
       const now = Date.now();
-      setModels(fetched);
+      setOpenRouterModels(fetched);
       setModelsLastFetched(now);
       saveModelsCache(fetched, undefined, now);
 
-      // Ensure a default model is selected if none is saved yet.
       setSelectedModelIdState((prev) => {
         if (prev) return prev;
         const preferredDefault = getPreferences().defaultModel;
         const candidate =
-          preferredDefault && fetched.some((m) => m.id === preferredDefault)
+          preferredDefault && fetched.some((m) => (m.key || m.id) === preferredDefault)
             ? preferredDefault
             : pickDefaultModel(fetched);
         if (candidate) storageSaveSelectedModel(candidate);
@@ -217,28 +294,83 @@ export function AppProvider({ children }) {
       return fetched;
     } catch (err) {
       if (err?.code === 'ABORTED' || err?.name === 'AbortError') return [];
-      const normalized = normalizeThrownError(err);
-      setModelsError(normalized.message);
+      setModelsError(normalizeThrownError(err).message);
       return [];
     } finally {
       setModelsLoading(false);
     }
   }, []);
 
-  // Load models on initial mount (uses cache if fresh)
-  useEffect(() => {
-    refreshModels({ force: false });
-    return () => modelsAbortRef.current?.abort();
-  }, [refreshModels]);
+  // Fetch Groq models (requires user's Groq key)
+  const refreshGroqModels = useCallback(
+    async ({ force = false, keyOverride } = {}) => {
+      const key = typeof keyOverride === 'string' ? keyOverride.trim() : groqApiKey;
+      if (!key) {
+        setGroqModels([]);
+        setGroqModelsError('');
+        return [];
+      }
 
-  // Select model and persist
+      if (!force) {
+        const cached = getGroqModelsCache();
+        if (cached?.isFresh && cached.models.length > 0) {
+          setGroqModels(cached.models);
+          setGroqModelsError('');
+          return cached.models;
+        }
+      }
+
+      groqAbortRef.current?.abort();
+      const controller = new AbortController();
+      groqAbortRef.current = controller;
+      setGroqModelsLoading(true);
+      setGroqModelsError('');
+
+      try {
+        const fetched = await fetchGroqModels(key, { signal: controller.signal });
+        setGroqModels(fetched);
+        saveGroqModelsCache(fetched);
+        return fetched;
+      } catch (err) {
+        if (err?.code === 'ABORTED' || err?.name === 'AbortError') return [];
+        const normalized = normalizeThrownError(err, key, { gateway: 'groq' });
+        setGroqModelsError(normalized.message);
+        return [];
+      } finally {
+        setGroqModelsLoading(false);
+      }
+    },
+    [groqApiKey]
+  );
+
+  const refreshModels = useCallback(
+    async ({ force = false } = {}) => {
+      const [orList, gqList] = await Promise.all([
+        refreshOpenRouterModels({ force }),
+        groqApiKey ? refreshGroqModels({ force }) : Promise.resolve([]),
+      ]);
+      return [...orList, ...gqList];
+    },
+    [refreshOpenRouterModels, refreshGroqModels, groqApiKey]
+  );
+
+  useEffect(() => {
+    refreshOpenRouterModels({ force: false });
+    if (getGroqApiKey()) {
+      refreshGroqModels({ force: false });
+    }
+    return () => {
+      orAbortRef.current?.abort();
+      groqAbortRef.current?.abort();
+    };
+  }, [refreshOpenRouterModels, refreshGroqModels]);
+
   const selectModel = useCallback(
-    (modelId) => {
-      const trimmed = typeof modelId === 'string' ? modelId.trim() : '';
+    (modelKey) => {
+      const trimmed = typeof modelKey === 'string' ? modelKey.trim() : '';
       setSelectedModelIdState(trimmed);
       storageSaveSelectedModel(trimmed);
 
-      // Also update the active conversation's model so switching mid-chat sticks.
       if (activeConversationId && trimmed) {
         setConversations((prev) =>
           prev.map((conv) =>
@@ -252,26 +384,25 @@ export function AppProvider({ children }) {
     [activeConversationId]
   );
 
-  // Active conversation & active model metadata
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) || null,
     [conversations, activeConversationId]
   );
 
   const activeModelId = activeConversation?.model || selectedModelId || '';
-
-  const modelsById = useMemo(() => {
-    const map = new Map();
-    for (const m of models) map.set(m.id, m);
-    return map;
-  }, [models]);
-
   const activeModel = activeModelId ? modelsById.get(activeModelId) || null : null;
+  const activeGateway = activeModel?.gateway || (activeModelId.startsWith('groq:') ? 'groq' : 'openrouter');
   const isActiveModelUnavailable = Boolean(
-    activeModelId && models.length > 0 && !modelsById.has(activeModelId)
+    activeModelId &&
+      ((activeGateway === 'openrouter' && openRouterModels.length > 0 && !modelsById.has(activeModelId)) ||
+        (activeGateway === 'groq' && groqApiKey && groqModels.length > 0 && !modelsById.has(activeModelId)))
   );
 
-  // API Key actions
+  const hasApiKey = Boolean(apiKey);
+  const hasGroqApiKey = Boolean(groqApiKey);
+  const hasAnyApiKey = hasApiKey || hasGroqApiKey;
+
+  // OpenRouter key actions
   const saveApiKey = useCallback((nextKey) => {
     const trimmed = typeof nextKey === 'string' ? nextKey.trim() : '';
     const ok = storageSaveApiKey(trimmed);
@@ -311,7 +442,60 @@ export function AppProvider({ children }) {
     [apiKey]
   );
 
-  // Preferences
+  // Groq key actions
+  const saveGroqApiKey = useCallback(
+    (nextKey) => {
+      const trimmed = typeof nextKey === 'string' ? nextKey.trim() : '';
+      const ok = storageSaveGroqApiKey(trimmed);
+      setGroqApiKeyState(trimmed);
+      setGroqConnectionStatus(trimmed ? 'saved' : 'unconfigured');
+      setGroqConnectionInfo(null);
+      setGroqConnectionError('');
+      if (trimmed) {
+        refreshGroqModels({ force: true, keyOverride: trimmed });
+      } else {
+        setGroqModels([]);
+        setGroqModelsError('');
+      }
+      return ok;
+    },
+    [refreshGroqModels]
+  );
+
+  const removeGroqApiKey = useCallback(() => {
+    storageRemoveGroqApiKey();
+    setGroqApiKeyState('');
+    setGroqConnectionStatus('unconfigured');
+    setGroqConnectionInfo(null);
+    setGroqConnectionError('');
+    setGroqModels([]);
+    setGroqModelsError('');
+  }, []);
+
+  const testGroqKey = useCallback(
+    async (keyToTest) => {
+      const candidate = typeof keyToTest === 'string' ? keyToTest.trim() : groqApiKey;
+      setGroqConnectionStatus('testing');
+      setGroqConnectionError('');
+      setGroqConnectionInfo(null);
+      try {
+        const result = await testGroqConnection(candidate);
+        setGroqConnectionStatus('connected');
+        setGroqConnectionInfo({ modelCount: result.modelCount });
+        setGroqModels(result.models);
+        saveGroqModelsCache(result.models);
+        setGroqModelsError('');
+        return { ok: true, info: { modelCount: result.modelCount } };
+      } catch (err) {
+        const normalized = normalizeThrownError(err, candidate, { gateway: 'groq' });
+        setGroqConnectionStatus('error');
+        setGroqConnectionError(normalized.message);
+        return { ok: false, error: normalized.message };
+      }
+    },
+    [groqApiKey]
+  );
+
   const updatePreferences = useCallback((patch) => {
     setPreferencesState((prev) => {
       const next = { ...prev, ...patch };
@@ -365,6 +549,7 @@ export function AppProvider({ children }) {
     storageClearConversations();
     setConversations([]);
     setActiveConversationId(null);
+    setAudioUrls({});
   }, []);
 
   const appendMessages = useCallback((conversationId, newMessages, { titleUpdate } = {}) => {
@@ -402,9 +587,7 @@ export function AppProvider({ children }) {
   const replaceMessagesFrom = useCallback((conversationId, messages) => {
     setConversations((prev) =>
       prev.map((conv) =>
-        conv.id === conversationId
-          ? { ...conv, messages, updatedAt: Date.now() }
-          : conv
+        conv.id === conversationId ? { ...conv, messages, updatedAt: Date.now() } : conv
       )
     );
   }, []);
@@ -420,17 +603,26 @@ export function AppProvider({ children }) {
 
   const value = useMemo(
     () => ({
-      // Storage
       storageAvailable,
-      // API key
+      // OpenRouter key
       apiKey,
-      hasApiKey: Boolean(apiKey),
+      hasApiKey,
       connectionStatus,
       connectionInfo,
       connectionError,
       saveApiKey,
       removeApiKey,
       testConnection,
+      // Groq key
+      groqApiKey,
+      hasGroqApiKey,
+      groqConnectionStatus,
+      groqConnectionInfo,
+      groqConnectionError,
+      saveGroqApiKey,
+      removeGroqApiKey,
+      testGroqKey,
+      hasAnyApiKey,
       // Preferences & Theme
       preferences,
       updatePreferences,
@@ -440,21 +632,28 @@ export function AppProvider({ children }) {
       toggleTheme,
       // Models
       models,
+      openRouterModels,
+      groqModels,
       modelsById,
-      modelsLoading,
+      modelsLoading: modelsLoading || groqModelsLoading,
       modelsError,
+      groqModelsError,
       modelsLastFetched,
       refreshModels,
+      refreshGroqModels,
       selectedModelId,
       activeModelId,
       activeModel,
+      activeGateway,
       isActiveModelUnavailable,
       selectModel,
-      // Conversations
+      // Conversations & audio
       conversations,
       conversationsRef,
       activeConversationId,
       activeConversation,
+      audioUrls,
+      setMessageAudioUrl,
       startNewChat,
       openConversation,
       ensureConversation,
@@ -485,12 +684,22 @@ export function AppProvider({ children }) {
     [
       storageAvailable,
       apiKey,
+      hasApiKey,
       connectionStatus,
       connectionInfo,
       connectionError,
       saveApiKey,
       removeApiKey,
       testConnection,
+      groqApiKey,
+      hasGroqApiKey,
+      groqConnectionStatus,
+      groqConnectionInfo,
+      groqConnectionError,
+      saveGroqApiKey,
+      removeGroqApiKey,
+      testGroqKey,
+      hasAnyApiKey,
       preferences,
       updatePreferences,
       themePreference,
@@ -498,19 +707,27 @@ export function AppProvider({ children }) {
       setThemePreference,
       toggleTheme,
       models,
+      openRouterModels,
+      groqModels,
       modelsById,
       modelsLoading,
+      groqModelsLoading,
       modelsError,
+      groqModelsError,
       modelsLastFetched,
       refreshModels,
+      refreshGroqModels,
       selectedModelId,
       activeModelId,
       activeModel,
+      activeGateway,
       isActiveModelUnavailable,
       selectModel,
       conversations,
       activeConversationId,
       activeConversation,
+      audioUrls,
+      setMessageAudioUrl,
       startNewChat,
       openConversation,
       ensureConversation,

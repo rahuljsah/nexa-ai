@@ -6,6 +6,7 @@ import {
 } from '../utils/constants.js';
 import { AppError, mapOpenRouterError, normalizeThrownError } from '../utils/errors.js';
 import { normalizeModel } from '../utils/models.js';
+import { mergeToolCallDeltas, parseSseLine as sharedParseSseLine, splitThinkTags } from './sse.js';
 
 function getAppHeaders(apiKey) {
   const headers = {
@@ -96,9 +97,10 @@ export async function testOpenRouterConnection(apiKey, { signal } = {}) {
       ok: true,
       label: typeof data.label === 'string' ? data.label : '',
       usage: Number.isFinite(Number(data.usage)) ? Number(data.usage) : null,
-      limit: data.limit !== null && data.limit !== undefined && Number.isFinite(Number(data.limit))
-        ? Number(data.limit)
-        : null,
+      limit:
+        data.limit !== null && data.limit !== undefined && Number.isFinite(Number(data.limit))
+          ? Number(data.limit)
+          : null,
       isFreeTier: Boolean(data.is_free_tier),
     };
   } catch (err) {
@@ -106,74 +108,20 @@ export async function testOpenRouterConnection(apiKey, { signal } = {}) {
   }
 }
 
-/**
- * Parses a single Server-Sent Event `data:` line from OpenRouter's streaming response.
- * Returns `{ done, content, error }`.
- */
-export function parseSseLine(rawLine, { isFreeModel = false, apiKey = '' } = {}) {
-  const line = rawLine.trim();
-  if (!line || line.startsWith(':')) {
-    return { skip: true };
-  }
-  if (!line.startsWith('data:')) {
-    return { skip: true };
-  }
-
-  const data = line.slice(5).trim();
-  if (!data) {
-    return { skip: true };
-  }
-  if (data === '[DONE]') {
-    return { done: true };
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(data);
-  } catch {
-    return { skip: true };
-  }
-
-  if (parsed?.error) {
-    const status = Number(parsed.error.code) || 500;
-    return {
-      error: mapOpenRouterError(status, parsed, { isFreeModel, apiKey }),
-    };
-  }
-
-  const choice = parsed?.choices?.[0];
-  const deltaContent = choice?.delta?.content;
-
-  if (typeof deltaContent === 'string' && deltaContent.length > 0) {
-    return { content: deltaContent };
-  }
-
-  // Some providers send content as an array of text parts.
-  if (Array.isArray(deltaContent)) {
-    const text = deltaContent
-      .map((part) => (typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''))
-      .join('');
-    if (text) {
-      return { content: text };
-    }
-  }
-
-  // Fallback for non-delta chunks.
-  if (typeof choice?.message?.content === 'string' && choice.message.content.length > 0) {
-    return { content: choice.message.content };
-  }
-
-  return { skip: true };
+// Re-export parseSseLine with OpenRouter defaults for backwards compatibility.
+export function parseSseLine(rawLine, options = {}) {
+  return sharedParseSseLine(rawLine, { gateway: 'openrouter', ...options });
 }
 
 /**
  * Streams a chat completion directly from OpenRouter using Server-Sent Events.
- * Calls `onChunk(deltaText, fullText)` progressively for each content token.
+ * Supports progressive content, reasoning blocks, and tool call deltas.
  */
 export async function streamChatCompletion({
   apiKey,
   model,
   messages,
+  tools,
   isFreeModel = false,
   signal,
   onChunk,
@@ -192,16 +140,22 @@ export async function streamChatCompletion({
     });
   }
 
+  const body = {
+    model,
+    messages,
+    stream: true,
+  };
+  if (Array.isArray(tools) && tools.length > 0) {
+    body.tools = tools;
+    body.tool_choice = 'auto';
+  }
+
   let response;
   try {
     response = await fetch(OPENROUTER_CHAT_URL, {
       method: 'POST',
       headers: getAppHeaders(trimmedKey),
-      body: JSON.stringify({
-        model,
-        messages,
-        stream: true,
-      }),
+      body: JSON.stringify(body),
       signal,
     });
   } catch (err) {
@@ -223,7 +177,6 @@ export async function streamChatCompletion({
 
   const contentType = response.headers.get('content-type') || '';
 
-  // Handle unexpected non-streaming JSON response gracefully.
   if (contentType.includes('application/json') && !contentType.includes('event-stream')) {
     const json = await response.json();
     if (json?.error) {
@@ -232,10 +185,15 @@ export async function streamChatCompletion({
         apiKey: trimmedKey,
       });
     }
-    const text = json?.choices?.[0]?.message?.content;
-    if (typeof text === 'string' && text.length > 0) {
-      onChunk?.(text, text);
-      return { text, aborted: false };
+    const msg = json?.choices?.[0]?.message || {};
+    const split = splitThinkTags(msg.content || '', msg.reasoning || msg.reasoning_content || '');
+    const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+    if (split.content || split.reasoning) {
+      onChunk?.(split);
+      return { text: split.content, reasoning: split.reasoning, toolCalls, aborted: false };
+    }
+    if (toolCalls.length > 0) {
+      return { text: '', reasoning: split.reasoning, toolCalls, aborted: false };
     }
     throw new AppError('The model returned an empty response. Please try again.', {
       code: 'EMPTY_RESPONSE',
@@ -253,8 +211,16 @@ export async function streamChatCompletion({
   const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
-  let fullText = '';
+  let rawText = '';
+  let rawReasoning = '';
+  const toolCallsAcc = [];
   let receivedDone = false;
+
+  const emitUpdate = () => {
+    const split = splitThinkTags(rawText, rawReasoning);
+    onChunk?.(split);
+    return split;
+  };
 
   try {
     while (true) {
@@ -263,7 +229,6 @@ export async function streamChatCompletion({
 
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split(/\r?\n/);
-      // Keep trailing incomplete line in the buffer until the next chunk arrives.
       buffer = lines.pop() ?? '';
 
       for (const line of lines) {
@@ -273,21 +238,20 @@ export async function streamChatCompletion({
           receivedDone = true;
           break;
         }
-        if (result.error) {
-          throw result.error;
-        }
-        if (result.content) {
-          fullText += result.content;
-          onChunk?.(result.content, fullText);
+        if (result.error) throw result.error;
+
+        if (result.content) rawText += result.content;
+        if (result.reasoning) rawReasoning += result.reasoning;
+        if (result.toolCalls) mergeToolCallDeltas(toolCallsAcc, result.toolCalls);
+
+        if (result.content || result.reasoning) {
+          emitUpdate();
         }
       }
 
-      if (receivedDone) {
-        break;
-      }
+      if (receivedDone) break;
     }
 
-    // Flush any remaining decoded bytes and buffered line.
     buffer += decoder.decode();
     if (!receivedDone && buffer.trim()) {
       for (const line of buffer.split(/\r?\n/)) {
@@ -297,18 +261,17 @@ export async function streamChatCompletion({
           receivedDone = true;
           break;
         }
-        if (result.error) {
-          throw result.error;
-        }
-        if (result.content) {
-          fullText += result.content;
-          onChunk?.(result.content, fullText);
-        }
+        if (result.error) throw result.error;
+        if (result.content) rawText += result.content;
+        if (result.reasoning) rawReasoning += result.reasoning;
+        if (result.toolCalls) mergeToolCallDeltas(toolCallsAcc, result.toolCalls);
+        if (result.content || result.reasoning) emitUpdate();
       }
     }
   } catch (err) {
     if (err?.name === 'AbortError') {
-      return { text: fullText, aborted: true };
+      const split = splitThinkTags(rawText, rawReasoning);
+      return { text: split.content, reasoning: split.reasoning, toolCalls: [], aborted: true };
     }
     throw normalizeThrownError(err, trimmedKey);
   } finally {
@@ -319,12 +282,20 @@ export async function streamChatCompletion({
     }
   }
 
-  if (!fullText) {
+  const finalSplit = splitThinkTags(rawText, rawReasoning);
+  const completedTools = toolCallsAcc.filter(Boolean);
+
+  if (!finalSplit.content && !finalSplit.reasoning && completedTools.length === 0) {
     throw new AppError(
       'The model returned an empty response or the stream ended unexpectedly. Please retry.',
       { code: 'EMPTY_RESPONSE', action: 'retry' }
     );
   }
 
-  return { text: fullText, aborted: false };
+  return {
+    text: finalSplit.content,
+    reasoning: finalSplit.reasoning,
+    toolCalls: completedTools,
+    aborted: false,
+  };
 }

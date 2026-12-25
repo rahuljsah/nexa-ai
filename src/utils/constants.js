@@ -1,5 +1,5 @@
 export const APP_NAME = 'Nexa AI';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 
 // Override at build time with VITE_GITHUB_REPO_URL if deploying a fork.
 export const GITHUB_REPO_URL =
@@ -12,12 +12,38 @@ export const OPENROUTER_KEY_INFO_URL = `${OPENROUTER_API_BASE}/auth/key`;
 export const OPENROUTER_KEYS_PAGE_URL = 'https://openrouter.ai/keys';
 export const OPENROUTER_DOCS_URL = 'https://openrouter.ai/docs';
 
+export const GROQ_API_BASE = 'https://api.groq.com/openai/v1';
+export const GROQ_MODELS_URL = `${GROQ_API_BASE}/models`;
+export const GROQ_CHAT_URL = `${GROQ_API_BASE}/chat/completions`;
+export const GROQ_TTS_URL = `${GROQ_API_BASE}/audio/speech`;
+export const GROQ_STT_URL = `${GROQ_API_BASE}/audio/transcriptions`;
+export const GROQ_KEYS_PAGE_URL = 'https://console.groq.com/keys';
+export const GROQ_DOCS_URL = 'https://console.groq.com/docs/overview';
+
+export const GROQ_TTS_VOICES = [
+  { id: 'autumn', label: 'Autumn' },
+  { id: 'diana', label: 'Diana' },
+  { id: 'hannah', label: 'Hannah' },
+  { id: 'austin', label: 'Austin' },
+  { id: 'daniel', label: 'Daniel' },
+  { id: 'troy', label: 'Troy' },
+];
+
+export const GROQ_ARABIC_TTS_VOICES = [
+  { id: 'fahad', label: 'Fahad' },
+  { id: 'sultan', label: 'Sultan' },
+  { id: 'lulwa', label: 'Lulwa' },
+  { id: 'noura', label: 'Noura' },
+];
+
 // localStorage keys — API credentials are always stored separately from conversation data.
 export const STORAGE_KEYS = {
   API_KEY: 'openrouter_api_key',
+  GROQ_API_KEY: 'groq_api_key',
   CONVERSATIONS: 'nexa_conversations',
   SELECTED_MODEL: 'nexa_selected_model',
   MODELS_CACHE: 'nexa_models_cache',
+  GROQ_MODELS_CACHE: 'nexa_groq_models_cache',
   PREFERENCES: 'nexa_preferences',
   COLOR_SCHEME: 'color-scheme',
 };
@@ -57,4 +83,6 @@ export const DEFAULT_PREFERENCES = {
   systemPrompt: '',
   defaultModel: '',
   sendWithEnter: true,
+  enableTools: false,
+  ttsVoice: 'autumn',
 };

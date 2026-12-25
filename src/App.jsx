@@ -16,7 +16,7 @@ export function App() {
     startNewChat,
     openConversation,
     isStreaming,
-    hasApiKey,
+    hasAnyApiKey,
     settingsOpen,
   } = useApp();
 
@@ -41,8 +41,8 @@ export function App() {
   );
 
   const handleSubmit = useCallback(
-    async (text) => {
-      const sent = await sendMessage(text);
+    async (text, options) => {
+      const sent = await sendMessage(text, options);
       if (sent) {
         setComposerValue('');
       }
@@ -52,13 +52,13 @@ export function App() {
 
   const handleSelectPrompt = useCallback(
     async (promptText) => {
-      if (hasApiKey) {
+      if (hasAnyApiKey) {
         await sendMessage(promptText);
       } else {
         setComposerValue(promptText);
       }
     },
-    [hasApiKey, sendMessage]
+    [hasAnyApiKey, sendMessage]
   );
 
   return (
