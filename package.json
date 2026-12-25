@@ -1,0 +1,32 @@
+{
+  "name": "nexa-ai",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "A modern, open-source, multi-model AI chat platform powered by OpenRouter (BYOK).",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:standalone": "VITE_SINGLE_FILE=true vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "highlight.js": "^11.11.1",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.6",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.6",
+    "vite": "^6.3.5",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}

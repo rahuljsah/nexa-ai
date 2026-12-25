@@ -1,0 +1,418 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* -------------------------------------------------------------------------- */
+/* Color Scheme & Semantic Design Tokens                                      */
+/* -------------------------------------------------------------------------- */
+:root {
+  color-scheme: light dark;
+
+  /* Raw palette tokens */
+  --bg-light: #ffffff;
+  --bg-dark: #131316;
+  --surface-light: #f6f6f4;
+  --surface-dark: #1a1a1f;
+  --surface-elevated-light: #ffffff;
+  --surface-elevated-dark: #202026;
+  --surface-hover-light: #eeeeea;
+  --surface-hover-dark: #26262e;
+  --border-light: #e6e5e0;
+  --border-dark: #2b2b33;
+  --text-light: #18181b;
+  --text-dark: #f4f4f5;
+  --text-muted-light: #52525b;
+  --text-muted-dark: #a1a1aa;
+  --text-subtle-light: #71717a;
+  --text-subtle-dark: #71717a;
+  --accent-light: #4f46e5;
+  --accent-dark: #818cf8;
+  --accent-hover-light: #4338ca;
+  --accent-hover-dark: #a5b4fc;
+  --user-bubble-light: #f2f2ee;
+  --user-bubble-dark: #24242c;
+  --code-bg-light: #f7f7f5;
+  --code-bg-dark: #0e0e11;
+  --code-header-light: #eeeeea;
+  --code-header-dark: #18181d;
+
+  /* Resolved tokens (with fallback defaults before light-dark() override) */
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --surface-elevated: var(--surface-elevated-light);
+  --surface-hover: var(--surface-hover-light);
+  --border: var(--border-light);
+  --text: var(--text-light);
+  --text-muted: var(--text-muted-light);
+  --text-subtle: var(--text-subtle-light);
+  --accent: var(--accent-light);
+  --accent-hover: var(--accent-hover-light);
+  --user-bubble: var(--user-bubble-light);
+  --code-bg: var(--code-bg-light);
+  --code-header: var(--code-header-light);
+  --scrollbar-thumb: #c4c4cc;
+  --scrollbar-track: transparent;
+
+  @media (prefers-color-scheme: dark) {
+    --bg: var(--bg-dark);
+    --surface: var(--surface-dark);
+    --surface-elevated: var(--surface-elevated-dark);
+    --surface-hover: var(--surface-hover-dark);
+    --border: var(--border-dark);
+    --text: var(--text-dark);
+    --text-muted: var(--text-muted-dark);
+    --text-subtle: var(--text-subtle-dark);
+    --accent: var(--accent-dark);
+    --accent-hover: var(--accent-hover-dark);
+    --user-bubble: var(--user-bubble-dark);
+    --code-bg: var(--code-bg-dark);
+    --code-header: var(--code-header-dark);
+    --scrollbar-thumb: #4b4b57;
+  }
+
+  /* Map <meta name="color-scheme"> back to CSS color-scheme property */
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    --bg: light-dark(var(--bg-light), var(--bg-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --surface-elevated: light-dark(var(--surface-elevated-light), var(--surface-elevated-dark));
+    --surface-hover: light-dark(var(--surface-hover-light), var(--surface-hover-dark));
+    --border: light-dark(var(--border-light), var(--border-dark));
+    --text: light-dark(var(--text-light), var(--text-dark));
+    --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
+    --text-subtle: light-dark(var(--text-subtle-light), var(--text-subtle-dark));
+    --accent: light-dark(var(--accent-light), var(--accent-dark));
+    --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+    --user-bubble: light-dark(var(--user-bubble-light), var(--user-bubble-dark));
+    --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
+    --code-header: light-dark(var(--code-header-light), var(--code-header-dark));
+    --scrollbar-thumb: light-dark(#9a9aa4, #5c5c69);
+    --scrollbar-track: transparent;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-hover: var(--surface-hover);
+  --color-border: var(--border);
+  --color-fg: var(--text);
+  --color-fg-muted: var(--text-muted);
+  --color-fg-subtle: var(--text-subtle);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-user-bubble: var(--user-bubble);
+  --color-code-bg: var(--code-bg);
+  --color-code-header: var(--code-header);
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Base Document Styles                                                       */
+/* -------------------------------------------------------------------------- */
+html {
+  accent-color: var(--accent);
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background-color: var(--bg);
+  color: var(--text);
+  overflow-x: hidden;
+}
+
+/* Subtle custom scrollbars with WCAG-readable thumb contrast */
+.nexa-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .nexa-scroll {
+    scrollbar-width: auto;
+  }
+  .nexa-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .nexa-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  .nexa-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Native Dialog Top-Layer Scroll Containment                                 */
+/* -------------------------------------------------------------------------- */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgb(0 0 0 / 0.45);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  backdrop-filter: blur(2px);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Auto-sizing Composer Textarea                                              */
+/* -------------------------------------------------------------------------- */
+.nexa-composer-input {
+  field-sizing: content;
+  width: 100%;
+  height: auto;
+  min-block-size: 1.5lh;
+  max-block-size: 9lh;
+  resize: none;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Streaming Cursor Pulse                                                     */
+/* -------------------------------------------------------------------------- */
+@keyframes nexa-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+.streaming-cursor::after {
+  content: "";
+  display: inline-block;
+  width: 0.45rem;
+  height: 1.05em;
+  margin-left: 0.2rem;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background-color: var(--accent);
+  animation: nexa-blink 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streaming-cursor::after {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Markdown Typography                                                        */
+/* -------------------------------------------------------------------------- */
+.nexa-prose {
+  font-size: 0.95rem;
+  line-height: 1.68;
+  color: var(--text);
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.nexa-prose > *:first-child {
+  margin-top: 0;
+}
+
+.nexa-prose > *:last-child {
+  margin-bottom: 0;
+}
+
+.nexa-prose p {
+  margin: 0.75em 0;
+}
+
+.nexa-prose h1,
+.nexa-prose h2,
+.nexa-prose h3,
+.nexa-prose h4 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  margin: 1.25em 0 0.5em;
+  color: var(--text);
+}
+
+.nexa-prose h1 { font-size: 1.45rem; }
+.nexa-prose h2 { font-size: 1.22rem; }
+.nexa-prose h3 { font-size: 1.08rem; }
+.nexa-prose h4 { font-size: 0.98rem; }
+
+.nexa-prose ul,
+.nexa-prose ol {
+  margin: 0.65em 0;
+  padding-left: 1.5em;
+}
+
+.nexa-prose ul {
+  list-style-type: disc;
+}
+
+.nexa-prose ol {
+  list-style-type: decimal;
+}
+
+.nexa-prose li {
+  margin: 0.3em 0;
+}
+
+.nexa-prose li > ul,
+.nexa-prose li > ol {
+  margin: 0.25em 0;
+}
+
+.nexa-prose blockquote {
+  margin: 0.9em 0;
+  padding: 0.25em 0 0.25em 1em;
+  border-left: 3px solid var(--border);
+  color: var(--text-muted);
+}
+
+.nexa-prose hr {
+  margin: 1.25em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.nexa-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.nexa-prose a:hover {
+  color: var(--accent-hover);
+}
+
+.nexa-prose strong {
+  font-weight: 600;
+}
+
+.nexa-prose :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  padding: 0.12em 0.38em;
+  border-radius: 0.35rem;
+}
+
+.nexa-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  margin: 0;
+}
+
+.nexa-prose th,
+.nexa-prose td {
+  border: 1px solid var(--border);
+  padding: 0.55rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.nexa-prose th {
+  background-color: var(--surface);
+  font-weight: 600;
+}
+
+/* Task list checkboxes */
+.nexa-prose input[type="checkbox"] {
+  margin-right: 0.45rem;
+  accent-color: var(--accent);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Adaptive Highlight.js Syntax Colors (Light & Dark)                         */
+/* -------------------------------------------------------------------------- */
+.hljs {
+  color: var(--text);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: light-dark(#6b7280, #7c8294);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst {
+  color: light-dark(#6d28d9, #c4b5fd);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag .hljs-attr {
+  color: light-dark(#b45309, #fbbf24);
+}
+
+.hljs-string,
+.hljs-doctag {
+  color: light-dark(#047857, #6ee7b7);
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-selector-id {
+  color: light-dark(#1d4ed8, #93c5fd);
+}
+
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-built_in,
+.hljs-builtin-name {
+  color: light-dark(#0e7490, #67e8f9);
+}
+
+.hljs-tag,
+.hljs-name,
+.hljs-attribute {
+  color: light-dark(#be123c, #fda4af);
+}
+
+.hljs-addition {
+  color: light-dark(#047857, #6ee7b7);
+  background-color: light-dark(rgb(16 185 129 / 0.1), rgb(16 185 129 / 0.15));
+}
+
+.hljs-deletion {
+  color: light-dark(#be123c, #fda4af);
+  background-color: light-dark(rgb(244 63 94 / 0.1), rgb(244 63 94 / 0.15));
+}
+
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+
+/* Visually hidden helper for screen readers */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
